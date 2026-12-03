@@ -45,16 +45,25 @@ RSpec.describe PlentyClient::Request::ClassMethods do
         end
       end
 
-      context 'on conection timeout' do
-        it 'redo' do
-          stub_request(:post, 'https://www.example.com/rest/index.php').to_timeout
-          stub_request(:post, 'https://www.example.com/rest/index.php').to_return(
-            status: 200, body: '{}', headers: response_headers
-          )
+      context 'on a timeout' do
+        it 'sends a GET again: reading twice changes nothing' do
+          stub_request(:get, 'https://www.example.com/rest/index.php')
+            .to_timeout
+            .then.to_return(status: 200, body: '{}', headers: response_headers)
 
-          response = request_client.request(:post, '/index.php')
+          expect(request_client.request(:get, '/index.php')).to eq({})
+          expect(WebMock).to have_requested(:get, /index\.php/).times(2)
+        end
 
-          expect(response).to eq({})
+        %i[post put patch delete].each do |verb|
+          it "does not send a #{verb.upcase} again: Plenty may have carried it out" do
+            stub_request(verb, 'https://www.example.com/rest/index.php')
+              .to_timeout
+              .then.to_return(status: 200, body: '{}', headers: response_headers)
+
+            expect { request_client.request(verb, '/index.php') }.to raise_error(Faraday::TimeoutError)
+            expect(WebMock).to have_requested(verb, /index\.php/).once
+          end
         end
       end
 
@@ -108,6 +117,19 @@ RSpec.describe PlentyClient::Request::ClassMethods do
           expect { request_client.request(:get, '/index.php') }
             .to raise_error(PlentyClient::ClientError)
           expect(WebMock).to have_requested(:get, /index\.php/).times(2)
+        end
+      end
+
+      [429, 503].each do |status|
+        context "on a write answered #{status}" do
+          it 'sends it again: Plenty refused it without carrying it out' do
+            stub_request(:post, 'https://www.example.com/rest/index.php')
+              .to_return(status: status, headers: response_headers)
+              .then.to_return(status: 200, body: '{"id":1}', headers: response_headers)
+
+            expect(request_client.request(:post, '/index.php')).to eq('id' => 1)
+            expect(WebMock).to have_requested(:post, /index\.php/).times(2)
+          end
         end
       end
     end

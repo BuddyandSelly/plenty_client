@@ -89,8 +89,12 @@ module PlentyClient
           # Retry 429 (rate-limited) and 503 with capped, jittered exponential backoff so a
           # transient throttle doesn't abort the whole run. Plenty's short window resets in
           # ~1s, so 0.5s -> 1s -> 2s clears it within a retry or two, and the jitter de-syncs
-          # racing client instances. POST/PUT/DELETE are safe to retry on 429: a rate-limited
-          # request was rejected, not processed.
+          # racing client instances. Every verb is retried on those: Plenty refused the request
+          # without carrying it out.
+          # A timeout is retried for a GET alone. A write that timed out may have been carried
+          # out all the same, and sending it again would do it twice: a record made twice, stock
+          # booked or moved twice (bookIncomingItems and redistribute are PUTs). It raises
+          # Faraday::TimeoutError instead, and the caller checks what Plenty did.
           faraday.request :retry,
                           max: PlentyClient::Config.attempt_count,
                           interval: 0.5,
@@ -98,7 +102,8 @@ module PlentyClient
                           backoff_factor: 2,
                           max_interval: 30,
                           retry_statuses: [429, 503],
-                          methods: %i[get post put patch delete]
+                          methods: %i[get],
+                          retry_if: ->(_env, error) { error.is_a?(Faraday::RetriableResponse) }
         end
         conn.adapter :typhoeus
         conn.options.open_timeout = PlentyClient::Config.open_timeout
