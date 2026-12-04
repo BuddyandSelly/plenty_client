@@ -273,10 +273,10 @@
   <p>When the remaining short-period allowance drops to one or fewer, the client defers the next request until the
      decay window has elapsed. In addition, transient throttling and availability responses are retried automatically:</p>
   <table><tbody>
-    <tr><th style="width:48mm">Retried statuses</th><td><code>429</code> (rate limited) and <code>503</code> (unavailable).</td></tr>
-    <tr><th>Retried methods</th><td><code>GET, POST, PUT, PATCH, DELETE</code>.</td></tr>
+    <tr><th style="width:48mm">Retried statuses</th><td><code>429</code> (rate limited) and <code>503</code> (unavailable), for every method: Plenty refused the request without carrying it out.</td></tr>
+    <tr><th>Retried timeouts</th><td><code>GET</code> only. A <code>POST, PUT, PATCH</code> or <code>DELETE</code> that timed out may have been carried out all the same, so it is not sent again: it raises <code>Faraday::TimeoutError</code>.</td></tr>
     <tr><th>Backoff</th><td>Exponential with jitter — base 0.5&nbsp;s, factor&nbsp;×2, capped at 30&nbsp;s.</td></tr>
-    <tr><th>Max attempts</th><td>3 (configurable).</td></tr>
+    <tr><th>Retries</th><td>Up to 3 after the first attempt (<code>attempt_count</code>, configurable).</td></tr>
     <tr><th>Timeouts</th><td>Connection open 5&nbsp;s, total 30&nbsp;s (both configurable).</td></tr>
   </tbody></table>
 </section>
@@ -1890,7 +1890,7 @@
     <dt><code>site_url</code></dt><dd>Base URL of the PlentyMarkets instance. The host is reused and paths are mounted under <code>/rest</code>.</dd>
     <dt><code>api_user</code> / <code>api_password</code></dt><dd>Credentials used for <code>POST /rest/login</code>.</dd>
     <dt><code>plenty_id</code></dt><dd>PlentyMarkets client (tenant) identifier.</dd>
-    <dt><code>attempt_count</code></dt><dd>Maximum HTTP attempts for retryable responses (default 3).</dd>
+    <dt><code>attempt_count</code></dt><dd>Retries after the first attempt, for a <code>429</code>, a <code>503</code> or a <code>GET</code> that timed out (default 3).</dd>
     <dt><code>open_timeout</code> / <code>timeout</code></dt><dd>Connection-open and total request timeouts in seconds (defaults 5 / 30).</dd>
     <dt><code>log</code></dt><dd>When enabled, requests are logged with the password field filtered out.</dd>
   </dl>
