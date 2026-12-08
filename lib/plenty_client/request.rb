@@ -20,7 +20,7 @@ module PlentyClient
 
         throttle_delay_request
 
-        perform(http_method, path, params)
+        perform_signed_in(http_method, path, params)
       end
 
       def post(path, body = {})
@@ -67,6 +67,20 @@ module PlentyClient
           new_hash[k] = v
         end
         new_hash
+      end
+
+      # Plenty can end a session before the expiry date it gave at login, and then answers 401
+      # while tokens_valid? still says yes. Log in once more and resend once; a second 401 is
+      # raised. A write is safe to send again: Plenty refused it before carrying it out. Threads
+      # share the tokens, so only the first one to get the 401 logs in; the others resend with
+      # its new token.
+      def perform_signed_in(http_method, path, params)
+        token = PlentyClient::Config.access_token
+        perform(http_method, path, params)
+      rescue Unauthenticated
+        login_check if PlentyClient::Config.access_token == token
+        throttle_delay_request
+        perform(http_method, path, params)
       end
 
       def login_check
@@ -214,14 +228,13 @@ module PlentyClient
       end
 
       def assert_success_status_code(response)
-        case response.status
-        when 300..399
-          raise RedirectionError, "Invalid response: HTTP status: #{response.status}: #{response.body}"
-        when 400..499
-          raise ClientError, "Invalid response: HTTP status: #{response.status}: #{response.body}"
-        when 500..599
-          raise ServerError, "Invalid response: HTTP status: #{response.status}: #{response.body}"
-        end
+        error = case response.status
+                when 300..399 then RedirectionError
+                when 401 then Unauthenticated
+                when 400..499 then ClientError
+                when 500..599 then ServerError
+                end
+        raise error, "Invalid response: HTTP status: #{response.status}: #{response.body}" if error
       end
     end
 
