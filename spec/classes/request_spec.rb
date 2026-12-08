@@ -480,4 +480,85 @@ RSpec.describe PlentyClient::Request::ClassMethods do
       end
     end
   end
+
+  describe 'a 401 Unauthenticated: Plenty ended the session before its expiry date' do
+    let(:unauthenticated) do
+      { status: 401, body: '{"error":{"message":"Unauthenticated."}}', headers: response_headers }
+    end
+
+    before do
+      stub_api_tokens(access_token: 'old_token', refresh_token: 'old_refresh_token')
+      @login_request = stub_request(:post, /login/).to_return(body: {
+        'tokenType' => 'Bearer',
+        'expiresIn' => 86400,
+        'accessToken' => 'new_token',
+        'refreshToken' => 'new_refresh_token'
+      }.to_json, headers: response_headers)
+    end
+
+    it 'logs in again and resends the call with the new token' do
+      stub_request(:get, /index\.php/)
+        .to_return(unauthenticated)
+        .then.to_return(status: 200, body: '{"id":1}', headers: response_headers)
+
+      expect(request_client.request(:get, '/index.php')).to eq('id' => 1)
+      expect(@login_request).to have_been_made.once
+      expect(WebMock).to have_requested(:get, /index\.php/)
+        .with(headers: { 'Authorization' => 'Bearer new_token' }).once
+    end
+
+    it 'resends a write too: Plenty refused it before carrying it out' do
+      stub_request(:put, /index\.php/)
+        .to_return(unauthenticated)
+        .then.to_return(status: 200, body: '{"id":1}', headers: response_headers)
+
+      expect(request_client.request(:put, '/index.php', quantity: 1)).to eq('id' => 1)
+      expect(WebMock).to have_requested(:put, /index\.php/).times(2)
+    end
+
+    it 'does not log in again when another thread already has' do
+      stub_request(:get, /index\.php/)
+        .to_return(lambda { |_request|
+          PlentyClient::Config.access_token = 'fresh_token'
+          unauthenticated
+        })
+        .then.to_return(status: 200, body: '{}', headers: response_headers)
+
+      request_client.request(:get, '/index.php')
+
+      expect(@login_request).not_to have_been_made
+      expect(WebMock).to have_requested(:get, /index\.php/)
+        .with(headers: { 'Authorization' => 'Bearer fresh_token' }).once
+    end
+
+    it 'raises a second 401 as a ClientError, as before, after one login' do
+      stub_request(:get, /index\.php/).to_return(unauthenticated)
+
+      expect do
+        request_client.request(:get, '/index.php')
+      end.to raise_error(PlentyClient::ClientError, /HTTP status: 401/)
+      expect(@login_request).to have_been_made.once
+      expect(WebMock).to have_requested(:get, /index\.php/).times(2)
+    end
+
+    it 'does not resend when the login fails' do
+      stub_request(:get, /index\.php/).to_return(unauthenticated)
+      stub_request(:post, /login/)
+        .to_return(body: { 'error' => 'invalid_credentials' }.to_json, headers: response_headers)
+
+      expect { request_client.request(:get, '/index.php') }
+        .to raise_error(PlentyClient::Config::InvalidCredentials)
+      expect(WebMock).to have_requested(:get, /index\.php/).once
+    end
+
+    it 'leaves other 4xx answers alone' do
+      stub_request(:get, /index\.php/).to_return(status: 403, body: '{}', headers: response_headers)
+
+      expect { request_client.request(:get, '/index.php') }.to raise_error(PlentyClient::ClientError) do |error|
+        expect(error).not_to be_a(PlentyClient::Unauthenticated)
+      end
+      expect(@login_request).not_to have_been_made
+      expect(WebMock).to have_requested(:get, /index\.php/).once
+    end
+  end
 end

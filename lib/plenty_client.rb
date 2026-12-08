@@ -5,6 +5,8 @@ require 'plenty_client/version'
 module PlentyClient
   class ConnectionError < StandardError; end
   class ClientError < ConnectionError; end
+  # 401: Plenty refused the access token. #request logs in again and resends once.
+  class Unauthenticated < ClientError; end
   class RedirectionError < ConnectionError; end
   class ServerError < ConnectionError; end
   class ResponseError < ConnectionError; end
